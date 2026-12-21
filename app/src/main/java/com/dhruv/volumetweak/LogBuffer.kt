@@ -18,6 +18,10 @@ object LogBuffer {
     private var listener: ((List<String>) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val diskExecutor = Executors.newSingleThreadExecutor()
+    private val pendingDiskLines = ArrayList<String>(32)
+    private var isFlushScheduled = false
+    private val flushRunnable = Runnable { flushDiskBuffer() }
+    private const val DISK_FLUSH_DELAY_MS = 2000L
     private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US) }
     private val displayFormat = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss", Locale.US) }
     private const val MAX_MEMORY_LOGS = 50
@@ -87,7 +91,36 @@ object LogBuffer {
     }
 
     private fun appendLogToDisk(entry: LogEntry) {
+        if (logFile == null) return
+        val formattedLine = "${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n"
+        var shouldFlushNow = false
+        synchronized(pendingDiskLines) {
+            pendingDiskLines.add(formattedLine)
+            if (pendingDiskLines.size >= 25 || entry.message.startsWith("[WATCHDOG]") || entry.message.startsWith("[CLOUD]")) {
+                shouldFlushNow = true
+                if (isFlushScheduled) {
+                    mainHandler.removeCallbacks(flushRunnable)
+                    isFlushScheduled = false
+                }
+            } else if (!isFlushScheduled) {
+                isFlushScheduled = true
+                mainHandler.postDelayed(flushRunnable, DISK_FLUSH_DELAY_MS)
+            }
+        }
+        if (shouldFlushNow) {
+            flushDiskBuffer()
+        }
+    }
+
+    private fun flushDiskBuffer() {
         val file = logFile ?: return
+        val batch: List<String>
+        synchronized(pendingDiskLines) {
+            isFlushScheduled = false
+            if (pendingDiskLines.isEmpty()) return
+            batch = ArrayList(pendingDiskLines)
+            pendingDiskLines.clear()
+        }
         diskExecutor.execute {
             try {
                 if (file.exists() && file.length() > MAX_DISK_FILE_BYTES) {
@@ -96,11 +129,15 @@ object LogBuffer {
                         for (line in recent) {
                             writer.append(line).append('\n')
                         }
-                        writer.append("${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n")
+                        for (line in batch) {
+                            writer.append(line)
+                        }
                     }
                 } else {
                     FileWriter(file, true).use { writer ->
-                        writer.append("${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n")
+                        for (line in batch) {
+                            writer.append(line)
+                        }
                     }
                 }
             } catch (e: Exception) {

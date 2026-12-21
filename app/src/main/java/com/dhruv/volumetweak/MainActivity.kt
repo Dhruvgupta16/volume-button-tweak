@@ -261,6 +261,7 @@ class MainActivity : AppCompatActivity() {
             handleActionSelection("1 Click Action", VolumeTweakService.action1Click) { selected ->
                 prefs.edit().putString("action_1_click", selected).apply()
                 VolumeTweakService.action1Click = selected
+                VolumeTweakService.instance?.rebuildSequenceMap()
                 updateGestureRowUI(1, selected)
                 LogBuffer.log("Config: 1 Click -> $selected")
             }
@@ -273,6 +274,7 @@ class MainActivity : AppCompatActivity() {
             handleActionSelection("2 Clicks Action", VolumeTweakService.action2Clicks) { selected ->
                 prefs.edit().putString("action_2_clicks", selected).apply()
                 VolumeTweakService.action2Clicks = selected
+                VolumeTweakService.instance?.rebuildSequenceMap()
                 updateGestureRowUI(2, selected)
                 LogBuffer.log("Config: 2 Clicks -> $selected")
             }
@@ -285,6 +287,7 @@ class MainActivity : AppCompatActivity() {
             handleActionSelection("3 Clicks Action", VolumeTweakService.action3Clicks) { selected ->
                 prefs.edit().putString("action_3_clicks", selected).apply()
                 VolumeTweakService.action3Clicks = selected
+                VolumeTweakService.instance?.rebuildSequenceMap()
                 updateGestureRowUI(3, selected)
                 LogBuffer.log("Config: 3 Clicks -> $selected")
             }
@@ -297,6 +300,7 @@ class MainActivity : AppCompatActivity() {
             handleActionSelection("4 Clicks Action", VolumeTweakService.action4Clicks) { selected ->
                 prefs.edit().putString("action_4_clicks", selected).apply()
                 VolumeTweakService.action4Clicks = selected
+                VolumeTweakService.instance?.rebuildSequenceMap()
                 updateGestureRowUI(4, selected)
                 LogBuffer.log("Config: 4 Clicks -> $selected")
             }
@@ -324,6 +328,7 @@ class MainActivity : AppCompatActivity() {
         switchCombo.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("combo_sequences_enabled", isChecked).apply()
             VolumeTweakService.comboSequencesEnabled = isChecked
+            VolumeTweakService.instance?.rebuildSequenceMap()
             layoutComboOptions.visibility = if (isChecked) View.VISIBLE else View.GONE
             LogBuffer.log("Combo Sequences: ${if (isChecked) "ENABLED" else "DISABLED"}")
         }
@@ -370,6 +375,7 @@ class MainActivity : AppCompatActivity() {
         switchAlwaysActive.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("always_active", isChecked).apply()
             VolumeTweakService.alwaysActiveEnabled = isChecked
+            VolumeTweakService.instance?.updateAudioPlaybackMonitoring()
             LogBuffer.log("Always-Active mode: ${if (isChecked) "ENABLED (Gestures trigger anytime)" else "DISABLED (Music playback required)"}")
         }
 
@@ -547,6 +553,7 @@ class MainActivity : AppCompatActivity() {
         val jsonStr = CustomCombo.toJsonList(customCombosList)
         prefs.edit().putString("custom_combos_json", jsonStr).apply()
         VolumeTweakService.customCombos = customCombosList.toList()
+        VolumeTweakService.instance?.rebuildSequenceMap()
         LogBuffer.log("[COMBO CONFIG] Saved ${customCombosList.size} sequences")
     }
 
@@ -641,14 +648,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateMasterStatusUI(isActive: Boolean) {
+        val theme = ThemeManager.getCurrentTheme(this)
         if (isActive) {
             tvMasterStatusTitle.text = "TWEAK ACTIVE"
-            tvMasterStatusTitle.setTextColor(Color.WHITE)
-            tvMasterStatusSubtitle.text = "Intercepting volume button gestures"
+            tvMasterStatusTitle.setTextColor(theme.getPrimaryColor())
+            tvMasterStatusSubtitle.text = "Listening for volume gestures"
         } else {
             tvMasterStatusTitle.text = "TWEAK SUSPENDED"
-            tvMasterStatusTitle.setTextColor(Color.parseColor("#E50914"))
-            tvMasterStatusSubtitle.text = "Volume buttons 100% normal (tweak sleeping)"
+            tvMasterStatusTitle.setTextColor(Color.parseColor("#888888"))
+            tvMasterStatusSubtitle.text = "Volume buttons 100% normal (sleeping)"
         }
     }
 
@@ -1262,6 +1270,7 @@ class MainActivity : AppCompatActivity() {
                 val prefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
                 prefs.edit().putStringSet("target_apps", currentSelected).apply()
                 VolumeTweakService.targetAppPackages = currentSelected
+                VolumeTweakService.instance?.updateAudioPlaybackMonitoring()
                 updateWhitelistSummaryUI(currentSelected)
                 LogBuffer.log("Whitelist: ${currentSelected.size} apps selected")
             }
@@ -1269,6 +1278,7 @@ class MainActivity : AppCompatActivity() {
                 val prefs = getSharedPreferences("prefs", Context.MODE_PRIVATE)
                 prefs.edit().putStringSet("target_apps", emptySet()).apply()
                 VolumeTweakService.targetAppPackages = emptySet()
+                VolumeTweakService.instance?.updateAudioPlaybackMonitoring()
                 updateWhitelistSummaryUI(emptySet())
                 LogBuffer.log("Whitelist cleared: All media apps enabled")
             }
@@ -1403,6 +1413,9 @@ class MainActivity : AppCompatActivity() {
         }
         if (::layoutCloudStatusBar.isInitialized) {
             layoutCloudStatusBar.setBackgroundColor(surfaceAlt)
+        }
+        if (::tvMasterStatusTitle.isInitialized && ::switchMasterKill.isInitialized) {
+            updateMasterStatusUI(switchMasterKill.isChecked)
         }
     }
 
@@ -1750,12 +1763,22 @@ class MainActivity : AppCompatActivity() {
     private fun startPerformanceMonitoring() {
         stopPerformanceMonitoring()
         monitorRunnable = object : Runnable {
+            private var lastRamText = ""
+            private var lastCpuText = ""
             override fun run() {
                 val stats = PerformanceMonitor.getMemoryStats()
                 val cpuStr = PerformanceMonitor.getCpuUsagePercent()
-                tvRamUsage.text = String.format("Heap: %.1f MB (Alloc: %.1fM)", stats.appHeapMb, stats.totalAllocatedMb)
-                tvCpuUsage.text = "CPU: $cpuStr"
-                monitorHandler.postDelayed(this, 3500)
+                val ramText = String.format("RAM %.1f MB", stats.appHeapMb)
+                val cpuText = "CPU $cpuStr"
+                if (ramText != lastRamText) {
+                    lastRamText = ramText
+                    tvRamUsage.text = ramText
+                }
+                if (cpuText != lastCpuText) {
+                    lastCpuText = cpuText
+                    tvCpuUsage.text = cpuText
+                }
+                monitorHandler.postDelayed(this, 6000)
             }
         }
         monitorHandler.post(monitorRunnable!!)

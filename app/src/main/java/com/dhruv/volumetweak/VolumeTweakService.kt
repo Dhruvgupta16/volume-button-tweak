@@ -80,8 +80,15 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     // Session memory to support resume when music was paused via tweak
     private var lastTweakActionTime: Long = 0
 
-    // Actively detected playing media app
+    // Actively detected playing media app & zero-reflection caches
     private var detectedPlayingPackage: String? = null
+    private var audioPlaybackCallback: AudioManager.AudioPlaybackCallback? = null
+    private val uidPackageCache = HashMap<Int, String>(16)
+    private var isActiveMethod: java.lang.reflect.Method? = null
+    private var getClientUidMethod: java.lang.reflect.Method? = null
+    private var cachedInCallState = false
+    private var lastCallCheckTimeMs = 0L
+    private var cachedSequenceMap: Map<List<String>, String> = emptyMap()
 
     companion object {
         @Volatile
@@ -159,10 +166,27 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
         audioPromptHelper = AudioPromptHelper(this)
 
         reloadPreferences(this)
+        rebuildSequenceMap()
         initProximitySensor()
         initCameraMonitoring()
-        registerAudioPlaybackMonitoring()
+        updateAudioPlaybackMonitoring()
         LogBuffer.log("Universal Sequence Service created and ready")
+    }
+
+    fun rebuildSequenceMap() {
+        val map = HashMap<List<String>, String>(8)
+        map[listOf("DUAL")] = action1Click
+        map[listOf("DUAL", "DUAL")] = action2Clicks
+        map[listOf("DUAL", "DUAL", "DUAL")] = action3Clicks
+        map[listOf("DUAL", "DUAL", "DUAL", "DUAL")] = action4Clicks
+        if (comboSequencesEnabled) {
+            for (combo in customCombos) {
+                if (combo.isEnabled && combo.tokens.isNotEmpty()) {
+                    map[combo.tokens] = combo.action
+                }
+            }
+        }
+        cachedSequenceMap = map
     }
 
     private fun initCameraMonitoring() {
@@ -243,55 +267,81 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
-    private fun registerAudioPlaybackMonitoring() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                audioManager.registerAudioPlaybackCallback(object : AudioManager.AudioPlaybackCallback() {
-                    override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
-                        super.onPlaybackConfigChanged(configs)
-                        var foundActivePkg: String? = null
-                        for (config in configs) {
-                            val isPlaying = try {
-                                val method = config.javaClass.getMethod("isActive")
-                                (method.invoke(config) as? Boolean) == true
-                            } catch (e: Exception) {
-                                true
-                            }
+    fun updateAudioPlaybackMonitoring() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val needsCallback = !alwaysActiveEnabled || targetAppPackages.isNotEmpty()
+        try {
+            if (!needsCallback) {
+                // Zero-CPU mode: completely unregister callback when Always-Active + All Apps
+                audioPlaybackCallback?.let {
+                    audioManager.unregisterAudioPlaybackCallback(it)
+                    audioPlaybackCallback = null
+                }
+                detectedPlayingPackage = null
+                return
+            }
+            if (audioPlaybackCallback != null) return
 
-                            val isMediaUsage = try {
-                                config.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
-                            } catch (e: Exception) {
-                                true
-                            }
+            // Cache reflection Method lookups ONCE (never inside the hot callback loop)
+            if (isActiveMethod == null) {
+                isActiveMethod = try {
+                    AudioPlaybackConfiguration::class.java.getMethod("isActive")
+                } catch (e: Exception) { null }
+            }
+            if (getClientUidMethod == null) {
+                getClientUidMethod = try {
+                    AudioPlaybackConfiguration::class.java.getMethod("getClientUid")
+                } catch (e: Exception) { null }
+            }
 
-                            if (isPlaying && isMediaUsage) {
-                                val uid = try {
-                                    val method = config.javaClass.getMethod("getClientUid")
-                                    method.invoke(config) as? Int
-                                } catch (e: Exception) {
-                                    null
-                                }
-                                if (uid != null) {
-                                    val pkgs = packageManager.getPackagesForUid(uid)
-                                    if (!pkgs.isNullOrEmpty()) {
-                                        foundActivePkg = pkgs[0]
-                                        break
-                                    }
-                                }
+            val cb = object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+                    super.onPlaybackConfigChanged(configs)
+                    var foundActivePkg: String? = null
+                    val activeM = isActiveMethod
+                    val uidM = getClientUidMethod
+                    for (config in configs) {
+                        val isPlaying = try {
+                            if (activeM != null) (activeM.invoke(config) as? Boolean) == true else true
+                        } catch (e: Exception) { true }
+
+                        if (!isPlaying) continue
+
+                        val isMediaUsage = try {
+                            config.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
+                        } catch (e: Exception) { true }
+
+                        if (!isMediaUsage) continue
+
+                        val uid = try {
+                            uidM?.invoke(config) as? Int
+                        } catch (e: Exception) { null }
+
+                        if (uid != null) {
+                            val cachedPkg = uidPackageCache[uid]
+                            if (cachedPkg != null) {
+                                foundActivePkg = cachedPkg
+                                break
                             }
-                        }
-                        if (foundActivePkg != null && foundActivePkg != detectedPlayingPackage) {
-                            detectedPlayingPackage = foundActivePkg
-                            LogBuffer.log("[AUDIO] Active media source: $foundActivePkg")
-                        } else if (foundActivePkg == null && detectedPlayingPackage != null) {
-                            detectedPlayingPackage = null
-                            LogBuffer.log("[AUDIO] Media playback ended")
+                            val pkgs = packageManager.getPackagesForUid(uid)
+                            if (!pkgs.isNullOrEmpty()) {
+                                val pkg = pkgs[0]
+                                if (uidPackageCache.size > 48) uidPackageCache.clear()
+                                uidPackageCache[uid] = pkg
+                                foundActivePkg = pkg
+                                break
+                            }
                         }
                     }
-                }, handler)
-            } catch (e: Exception) {
-                LogBuffer.log("[AUDIO] Callback init note: ${e.message}")
+                    if (foundActivePkg != detectedPlayingPackage) {
+                        detectedPlayingPackage = foundActivePkg
+                    }
+                }
             }
+            audioPlaybackCallback = cb
+            audioManager.registerAudioPlaybackCallback(cb, handler)
+        } catch (e: Exception) {
+            LogBuffer.log("[AUDIO] Callback init note: ${e.message}")
         }
     }
 
@@ -316,7 +366,9 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             if (pkg != null) {
                 currentForegroundPackage = pkg
             }
-            if (!isDualPressActive && !isSequenceActive) {
+            if (!isDualPressActive && !isSequenceActive &&
+                (isVolUpPressed || isVolDownPressed || volUpPassedDownToSystem || volDownPassedDownToSystem || chordFirstKeyDownCode != 0)
+            ) {
                 isVolUpPressed = false
                 isVolDownPressed = false
                 volUpPassedDownToSystem = false
@@ -343,20 +395,32 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
         cancelPendingSequenceTap()
     }
 
-    private fun isCallOrRingingActive(): Boolean {
+    private fun isCallOrRingingActive(forceRefresh: Boolean): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (!forceRefresh && (now - lastCallCheckTimeMs) < 400L) {
+            return cachedInCallState
+        }
+        lastCallCheckTimeMs = now
+
         val mode = audioManager.mode
         val isModeCall = mode == AudioManager.MODE_IN_CALL ||
                 mode == AudioManager.MODE_IN_COMMUNICATION ||
                 mode == AudioManager.MODE_RINGTONE ||
                 mode == AudioManager.MODE_CALL_SCREENING
-        if (isModeCall) return true
+        if (isModeCall) {
+            cachedInCallState = true
+            return true
+        }
 
         val isInTelecomCall = try {
             telecomManager?.isInCall == true
         } catch (e: Exception) {
             false
         }
-        if (isInTelecomCall) return true
+        if (isInTelecomCall) {
+            cachedInCallState = true
+            return true
+        }
 
         val isTelephonyInCall = try {
             @Suppress("DEPRECATION")
@@ -365,6 +429,7 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             false
         }
 
+        cachedInCallState = isTelephonyInCall
         return isTelephonyInCall
     }
 
@@ -397,7 +462,8 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
         }
 
         // Active Phone Call / VoIP / Ringing: Pass directly to Android so call volume adjusts natively (1 step, zero double-step)
-        if (isCallOrRingingActive()) {
+        // Only force fresh Binder IPC on initial ACTION_DOWN to keep hold/repeats zero-overhead
+        if (isCallOrRingingActive(action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)) {
             return super.onKeyEvent(event)
         }
 
@@ -833,22 +899,10 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
         pendingSequenceTimeoutRunnable?.let { handler.removeCallbacks(it) }
 
-        // Build registered lookup map
-        val sequenceActionMap = mutableMapOf<List<String>, String>()
-
-        // 1. Standard Multi-clicks
-        sequenceActionMap[listOf("DUAL")] = action1Click
-        sequenceActionMap[listOf("DUAL", "DUAL")] = action2Clicks
-        sequenceActionMap[listOf("DUAL", "DUAL", "DUAL")] = action3Clicks
-        sequenceActionMap[listOf("DUAL", "DUAL", "DUAL", "DUAL")] = action4Clicks
-
-        // 2. Custom Sequences
-        if (comboSequencesEnabled) {
-            for (combo in customCombos) {
-                if (combo.isEnabled && combo.tokens.isNotEmpty()) {
-                    sequenceActionMap[combo.tokens] = combo.action
-                }
-            }
+        // Use prebuilt sequence lookup map (zero allocations per token)
+        val sequenceActionMap = cachedSequenceMap.ifEmpty {
+            rebuildSequenceMap()
+            cachedSequenceMap
         }
 
         val exactMatchAction = sequenceActionMap[currentSequence]
@@ -1293,6 +1347,13 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             sensorManager?.unregisterListener(this)
             isProximityListenerRegistered = false
         }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioPlaybackCallback?.let { audioManager.unregisterAudioPlaybackCallback(it) }
+                audioPlaybackCallback = null
+            }
+        } catch (ignored: Exception) {}
+        uidPackageCache.clear()
         try {
             cameraCallback?.let { cameraManager?.unregisterAvailabilityCallback(it) }
         } catch (ignored: Exception) {}
