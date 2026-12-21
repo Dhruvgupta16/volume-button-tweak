@@ -1321,7 +1321,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Instant Screenshot &amp; Fast Ramping"
+                            android:text="0ms Screenshot Mode (Native Pass-Through)"
                             android:textColor="#E0E0E0"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -1329,7 +1329,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Native pass-through: Instant Power+Vol screenshot &amp; hardware hold volume ramp"
+                            android:text="OFF = Zero volume overlay on Play/Pause dual-press. ON = 0ms Power+Vol screenshot (may briefly flash volume bar)."
                             android:textColor="#666666"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -1340,7 +1340,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:checked="true" />
+                        android:checked="false" />
                 </RelativeLayout>
 
                 <View

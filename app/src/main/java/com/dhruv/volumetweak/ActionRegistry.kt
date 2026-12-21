@@ -38,6 +38,7 @@ object ActionRegistry {
         TweakAction("SET_VOLUME", "Set Exact Volume %", "Volume Controls", "Set media stream volume to a specific percentage", R.drawable.ph_speaker_simple_high, ParameterType.PERCENTAGE, "50"),
         TweakAction("STEP_VOLUME", "Step Volume %", "Volume Controls", "Raise or lower volume by custom percentage", R.drawable.ph_speaker_high, ParameterType.STEP_PERCENT, "10"),
         TweakAction("SAFE_VOLUME_CAP", "Safe Ear Protection Cap (75%)", "Volume Controls", "Caps media volume to safe 75% for ear protection", R.drawable.ph_speaker_low),
+        TweakAction("SHOW_VOLUME_PANEL", "Show Volume Panel", "Volume Controls", "Opens Android's volume slider panel without changing volume", R.drawable.ph_sliders),
 
         // Headphone Audio Readouts (TTS)
         TweakAction("TTS_TRACK_INFO", "Whisper Song Title in Ear", "Headphone Readouts", "Speaks currently playing song and artist into headphones", R.drawable.ph_music_notes),
@@ -65,6 +66,8 @@ object ActionRegistry {
         TweakAction("POWER_MENU", "Power Menu", "System & Hardware", "Open Android power off & restart dialog", R.drawable.ph_power),
         TweakAction("SPLIT_SCREEN", "Toggle Split Screen", "System & Hardware", "Enter or exit multi-window split screen", R.drawable.ph_columns),
         TweakAction("TRIGGER_TIMER", "Quick Countdown Timer", "System & Hardware", "Start a countdown timer for X minutes", R.drawable.ph_timer, ParameterType.MINUTES, "5"),
+        TweakAction("SLEEP_TIMER_STOP", "Media Sleep Timer (Auto-Pause)", "Media Controls", "Pause media automatically after X minutes (tap again to cancel)", R.drawable.ph_moon, ParameterType.MINUTES, "30"),
+        TweakAction("TOGGLE_DND", "Toggle Do Not Disturb", "System & Hardware", "Toggle Do Not Disturb mode on or off", R.drawable.ph_moon),
         TweakAction("TRIGGER_ALARM", "Open Alarms", "System & Hardware", "Open clock alarms tab", R.drawable.ph_alarm)
     )
 
@@ -101,6 +104,7 @@ object ActionRegistry {
                 "STEP_VOLUME" -> return "Step Volume ${if (param >= 0) "+$param" else "$param"}%"
                 "FLASHLIGHT_TIMER" -> return "Flashlight for ${param}s"
                 "TRIGGER_TIMER" -> return "Timer for ${param} min"
+                "SLEEP_TIMER_STOP" -> return "Sleep Timer (${param}m)"
             }
         } else {
             // Legacy aliases without param

@@ -373,14 +373,18 @@ class MainActivity : AppCompatActivity() {
             LogBuffer.log("Always-Active mode: ${if (isChecked) "ENABLED (Gestures trigger anytime)" else "DISABLED (Music playback required)"}")
         }
 
-        // Native Pass-Through Switch (Instant screenshot & fast volume ramping)
-        val isNativePassthrough = prefs.getBoolean("native_volume_passthrough", true)
+        // Zero-Overlay / Native Pass-Through Switch
+        // Default OFF = Smart Defer (zero volume overlay on Play/Pause dual-press + snappy 75ms hold ramping)
+        val isNativePassthrough = prefs.getBoolean("native_volume_passthrough", false)
         switchNativePassthrough.isChecked = isNativePassthrough
         VolumeTweakService.nativeVolumePassthrough = isNativePassthrough
         switchNativePassthrough.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("native_volume_passthrough", isChecked).apply()
             VolumeTweakService.nativeVolumePassthrough = isChecked
-            LogBuffer.log("Native Pass-Through mode: ${if (isChecked) "ENABLED (Instant Screenshot & Fast Ramping)" else "DISABLED (Deferred mode)"}")
+            LogBuffer.log(
+                if (isChecked) "Mode: Native Pass-Through (0ms screenshot, may flash volume HUD on dual-press)"
+                else "Mode: Zero-Overlay Smart Defer (no volume overlay on Play/Pause dual-press)"
+            )
         }
 
         // Auto Cloud Sync Switch
@@ -1294,27 +1298,81 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateThemeUI(theme: AppTheme) {
-        tvCurrentThemeName.text = "${theme.displayName} (${theme.subtitle})"
-        tvCurrentThemeName.setTextColor(theme.getPrimaryColor())
-
-        // 1. Root & Window Theming
-        rootScrollView.setBackgroundColor(theme.getRootBgColor())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            window.statusBarColor = theme.getRootBgColor()
-            window.navigationBarColor = theme.getRootBgColor()
-        }
-
-        // 2. Dynamic Card Surface & Stroke Theming
-        val allCards = listOf(cardHeader, cardMaster, cardThemes, cardGestures, cardConsole)
+        val primary = theme.getPrimaryColor()
+        val onPrimary = theme.getOnPrimaryColor()
+        val rootBg = theme.getRootBgColor()
+        val cardBg = theme.getCardBgColor()
+        val surfaceAlt = theme.getSurfaceAltColor()
         val strokeColor = theme.getStrokeColor()
-        val cardBgState = android.content.res.ColorStateList.valueOf(theme.getCardBgColor())
+        val density = resources.displayMetrics.density
 
+        tvCurrentThemeName.text = "${theme.displayName}  •  ${theme.subtitle}"
+        tvCurrentThemeName.setTextColor(primary)
+
+        // 1. Root & System Bars
+        rootScrollView.setBackgroundColor(rootBg)
+        window.statusBarColor = rootBg
+        window.navigationBarColor = rootBg
+
+        // 2. Console Surface & Text
+        scrollLogs.setBackgroundColor(theme.getConsoleBgColor())
+        tvLogs.setTextColor(theme.getConsoleTextColor())
+
+        // 3. Key Accent Buttons
+        btnEnableService.backgroundTintList = android.content.res.ColorStateList.valueOf(primary)
+        btnEnableService.setTextColor(onPrimary)
+        btnAddCustomCombo.backgroundTintList = android.content.res.ColorStateList.valueOf(surfaceAlt)
+        btnAddCustomCombo.strokeColor = android.content.res.ColorStateList.valueOf(primary)
+        btnAddCustomCombo.strokeWidth = (1 * density).toInt()
+        btnAddCustomCombo.setTextColor(primary)
+
+        // 4. Build cohesive switch ColorStateLists (eliminates ugly default Material3 purple)
+        val states = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf(-android.R.attr.state_checked)
+        )
+        val switchThumbColors = android.content.res.ColorStateList(
+            states,
+            intArrayOf(onPrimary, Color.parseColor("#B0B0B0"))
+        )
+        val switchTrackColors = android.content.res.ColorStateList(
+            states,
+            intArrayOf(primary, surfaceAlt)
+        )
+        val switchTrackDecorColors = android.content.res.ColorStateList(
+            states,
+            intArrayOf(primary, strokeColor)
+        )
+
+        // 5. Recursively theme ALL cards, switches, rounded shapes, and dividers
+        val skipIds = setOf(
+            R.id.btnThemeRed, R.id.btnThemeCyan, R.id.btnThemeMono, R.id.btnThemeAmber,
+            R.id.btnThemeGreen, R.id.btnThemeViolet, R.id.btnThemeCoral, R.id.btnThemeFrost,
+            R.id.scrollLogs, R.id.tvLogs, R.id.btnEnableService, R.id.btnAddCustomCombo,
+            R.id.tvStatus, R.id.tvNotificationStatus, R.id.tvCurrentThemeName
+        )
+        applyThemeRecursive(
+            rootScrollView,
+            cardBg,
+            surfaceAlt,
+            strokeColor,
+            primary,
+            switchThumbColors,
+            switchTrackColors,
+            switchTrackDecorColors,
+            skipIds,
+            (1 * density).toInt().coerceAtLeast(1)
+        )
+
+        // 6. Explicitly ensure header/master/theme/gesture/console cards use crisp surface & stroke
+        val allCards = listOf(cardHeader, cardMaster, cardThemes, cardGestures, cardConsole)
+        val cardBgState = android.content.res.ColorStateList.valueOf(cardBg)
         for (card in allCards) {
             card.setCardBackgroundColor(cardBgState)
             card.strokeColor = strokeColor
         }
 
-        // 3. Theme Pill Buttons
+        // 7. Theme Pill Buttons
         val themeButtons = listOf(
             btnThemeRed to AppTheme.NOTHING_RED,
             btnThemeCyan to AppTheme.CYBER_CYAN,
@@ -1328,20 +1386,89 @@ class MainActivity : AppCompatActivity() {
 
         for ((btn, t) in themeButtons) {
             if (t == theme) {
-                btn.setBackgroundColor(t.getPrimaryColor())
-                btn.setTextColor(if (t == AppTheme.NOTHING_MONOCHROME) Color.BLACK else Color.WHITE)
+                btn.backgroundTintList = android.content.res.ColorStateList.valueOf(t.getPrimaryColor())
+                btn.setTextColor(t.getOnPrimaryColor())
                 btn.strokeWidth = 0
             } else {
-                btn.setBackgroundColor(Color.parseColor("#141414"))
-                btn.setTextColor(Color.parseColor("#AAAAAA"))
+                btn.backgroundTintList = android.content.res.ColorStateList.valueOf(surfaceAlt)
+                btn.setTextColor(Color.parseColor("#C8C8C8"))
                 btn.strokeColor = android.content.res.ColorStateList.valueOf(t.getPrimaryColor())
-                btn.strokeWidth = (1 * resources.displayMetrics.density).toInt()
+                btn.strokeWidth = (1 * density).toInt()
             }
         }
 
-        // 4. Refresh accent-colored status bar if initialized
+        // 8. Refresh accent-colored status bars if initialized
         if (::tvCloudLogStatus.isInitialized) {
             refreshCloudLogStatusBar()
+        }
+        if (::layoutCloudStatusBar.isInitialized) {
+            layoutCloudStatusBar.setBackgroundColor(surfaceAlt)
+        }
+    }
+
+    private fun applyThemeRecursive(
+        view: View,
+        cardBg: Int,
+        surfaceAlt: Int,
+        strokeColor: Int,
+        primaryColor: Int,
+        switchThumbColors: android.content.res.ColorStateList,
+        switchTrackColors: android.content.res.ColorStateList,
+        switchTrackDecorColors: android.content.res.ColorStateList,
+        skipIds: Set<Int>,
+        strokePx: Int
+    ) {
+        if (!skipIds.contains(view.id)) {
+            when (view) {
+                is MaterialCardView -> {
+                    view.setCardBackgroundColor(android.content.res.ColorStateList.valueOf(cardBg))
+                    view.strokeColor = strokeColor
+                }
+                is MaterialSwitch -> {
+                    view.thumbTintList = switchThumbColors
+                    view.trackTintList = switchTrackColors
+                    view.trackDecorationTintList = switchTrackDecorColors
+                }
+                is ImageView -> {
+                    // Tint subtle action icons softly while leaving brand logo untouched
+                    if (view.id == R.id.imgActionIcon1 || view.id == R.id.imgActionIcon2 ||
+                        view.id == R.id.imgActionIcon3 || view.id == R.id.imgActionIcon4
+                    ) {
+                        view.imageTintList = android.content.res.ColorStateList.valueOf(primaryColor)
+                    }
+                }
+                else -> {
+                    val bg = view.background
+                    if (bg is android.graphics.drawable.GradientDrawable) {
+                        val mutated = bg.mutate() as android.graphics.drawable.GradientDrawable
+                        mutated.setColor(surfaceAlt)
+                        mutated.setStroke(strokePx, strokeColor)
+                        view.background = mutated
+                    } else if (view.id == R.id.layoutPermissionBanner ||
+                        view.id == R.id.layoutNotificationBanner ||
+                        view.id == R.id.layoutWhitelistSelector
+                    ) {
+                        view.setBackgroundColor(surfaceAlt)
+                    }
+                }
+            }
+        }
+
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                applyThemeRecursive(
+                    view.getChildAt(i),
+                    cardBg,
+                    surfaceAlt,
+                    strokeColor,
+                    primaryColor,
+                    switchThumbColors,
+                    switchTrackColors,
+                    switchTrackDecorColors,
+                    skipIds,
+                    strokePx
+                )
+            }
         }
     }
 

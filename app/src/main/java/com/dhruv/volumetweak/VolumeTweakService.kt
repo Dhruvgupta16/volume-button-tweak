@@ -64,6 +64,7 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     private var pendingSinglePressRunnable: Runnable? = null
     private var pendingSinglePressKeyCode: Int = 0
     private var continuousRampRunnable: Runnable? = null
+    private var sleepTimerRunnable: Runnable? = null
 
     // Universal Sequence Engine State
     private val currentSequence = mutableListOf<String>()
@@ -88,7 +89,7 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
         var isServiceSuspended: Boolean = false
         var alwaysActiveEnabled: Boolean = true
-        var nativeVolumePassthrough: Boolean = true
+        var nativeVolumePassthrough: Boolean = false
         var autoCloudSyncEnabled: Boolean = true
         var testModeEnabled: Boolean = false
         var glyphReactionEnabled: Boolean = false
@@ -113,15 +114,15 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
         private const val HOLD_THRESHOLD_MS = 450L
         private const val SEQUENCE_STEP_TIMEOUT_MS = 650L
-        private const val INITIAL_HOLD_RAMP_DELAY_MS = 350L
-        private const val CONTINUOUS_RAMP_INTERVAL_MS = 140L
+        private const val INITIAL_HOLD_RAMP_DELAY_MS = 180L
+        private const val CONTINUOUS_RAMP_INTERVAL_MS = 75L
         private const val POST_ACTION_COOLDOWN_MS = 350L
 
         fun reloadPreferences(context: Context) {
             val prefs = context.getSharedPreferences("prefs", Context.MODE_PRIVATE)
             isServiceSuspended = prefs.getBoolean("service_suspended", false)
             alwaysActiveEnabled = prefs.getBoolean("always_active", true)
-            nativeVolumePassthrough = prefs.getBoolean("native_volume_passthrough", true)
+            nativeVolumePassthrough = prefs.getBoolean("native_volume_passthrough", false)
             autoCloudSyncEnabled = prefs.getBoolean("auto_cloud_sync", true)
             glyphReactionEnabled = prefs.getBoolean("glyph_reaction", false)
             hapticReactionEnabled = prefs.getBoolean("haptic_feedback", true)
@@ -715,7 +716,8 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     private fun scheduleDeferredSinglePress(keyCode: Int) {
         cancelPendingSinglePress()
         pendingSinglePressKeyCode = keyCode
-        val deferMs = dualPressWindowMs + 15L
+        // Tight chord window so single taps feel near-instant while dual presses NEVER show the volume overlay
+        val deferMs = dualPressWindowMs.coerceIn(90L, 160L)
         val runnable = Runnable {
             adjustVolume(keyCode)
             pendingSinglePressRunnable = null
@@ -750,7 +752,7 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
                 }
             }
         }
-        handler.postDelayed(continuousRampRunnable!!, 100L)
+        handler.postDelayed(continuousRampRunnable!!, INITIAL_HOLD_RAMP_DELAY_MS)
     }
 
     private fun cancelContinuousVolumeRamp() {
@@ -938,6 +940,58 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, safeVol, AudioManager.FLAG_SHOW_UI)
                 audioPromptHelper.speak("Ear protection active, volume capped at 75 percent")
                 LogBuffer.log("[ACTION] Safe volume cap applied: $safeVol/$maxVol")
+            }
+            "SHOW_VOLUME_PANEL" -> {
+                audioManager.adjustSuggestedStreamVolume(
+                    AudioManager.ADJUST_SAME,
+                    AudioManager.USE_DEFAULT_STREAM_TYPE,
+                    AudioManager.FLAG_SHOW_UI
+                )
+                LogBuffer.log("[ACTION] Volume panel displayed")
+            }
+            "SLEEP_TIMER_STOP" -> {
+                val existing = sleepTimerRunnable
+                if (existing != null) {
+                    handler.removeCallbacks(existing)
+                    sleepTimerRunnable = null
+                    audioPromptHelper.speak("Sleep timer cancelled")
+                    LogBuffer.log("[ACTION] Sleep timer cancelled")
+                } else {
+                    val minutes = (param ?: 30).coerceIn(1, 240)
+                    val runnable = Runnable {
+                        sendMediaKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                        sleepTimerRunnable = null
+                        LogBuffer.log("[ACTION] Sleep timer expired (${minutes}m) - media paused")
+                    }
+                    sleepTimerRunnable = runnable
+                    handler.postDelayed(runnable, minutes * 60_000L)
+                    audioPromptHelper.speak("Sleep timer set for $minutes minutes")
+                    LogBuffer.log("[ACTION] Sleep timer started for ${minutes}m")
+                }
+            }
+            "TOGGLE_DND" -> {
+                try {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    if (!nm.isNotificationPolicyAccessGranted) {
+                        val intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        LogBuffer.log("[ACTION] DND permission required - opened settings")
+                    } else {
+                        val currentFilter = nm.currentInterruptionFilter
+                        val nextFilter = if (currentFilter == android.app.NotificationManager.INTERRUPTION_FILTER_ALL) {
+                            android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                        } else {
+                            android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                        }
+                        nm.setInterruptionFilter(nextFilter)
+                        val stateStr = if (nextFilter == android.app.NotificationManager.INTERRUPTION_FILTER_ALL) "OFF" else "ON"
+                        LogBuffer.log("[ACTION] Do Not Disturb: $stateStr")
+                    }
+                } catch (e: Exception) {
+                    LogBuffer.log("[ACTION DND ERROR] ${e.message}")
+                }
             }
 
             "SET_VOLUME" -> {
@@ -1231,6 +1285,10 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
         cancelPendingSinglePress()
         cancelPendingSequenceTap()
         cancelActiveHoldTimer()
+        sleepTimerRunnable?.let {
+            handler.removeCallbacks(it)
+            sleepTimerRunnable = null
+        }
         if (isProximityListenerRegistered) {
             sensorManager?.unregisterListener(this)
             isProximityListenerRegistered = false
