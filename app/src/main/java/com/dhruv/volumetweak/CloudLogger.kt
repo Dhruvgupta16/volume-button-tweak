@@ -43,11 +43,12 @@ object CloudLogger {
         callback: UploadCallback? = null
     ) {
         val appContext = context.applicationContext
-        val payload = buildComprehensiveLogPayload(appContext, hoursAgo, userNote, reason)
 
-        callback?.onProgress("Connecting to cloud endpoint...")
+        callback?.onProgress("Preparing diagnostic snapshot...")
 
         executor.execute {
+            val payload = buildComprehensiveLogPayload(appContext, hoursAgo, userNote, reason)
+            mainHandler.post { callback?.onProgress("Connecting to cloud endpoint...") }
             var finalUrl: String? = null
             var lastError: String? = null
 

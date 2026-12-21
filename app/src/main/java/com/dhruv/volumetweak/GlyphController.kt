@@ -10,7 +10,9 @@ object GlyphController {
     private val handler = Handler(Looper.getMainLooper())
     private var cameraManager: CameraManager? = null
     private var cameraId: String? = null
-    private var isTorchOn = false
+    @Volatile
+    var isTorchOn: Boolean = false
+        private set
 
     fun init(context: Context) {
         try {

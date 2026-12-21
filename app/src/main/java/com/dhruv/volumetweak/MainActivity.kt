@@ -121,6 +121,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LogBuffer.init(this)
         setContentView(R.layout.activity_main)
 
         // Bind Views
@@ -331,7 +332,7 @@ class MainActivity : AppCompatActivity() {
         val savedCombosJson = prefs.getString("custom_combos_json", null)
         customCombosList.clear()
         customCombosList.addAll(CustomCombo.parseList(savedCombosJson))
-        VolumeTweakService.customCombos = customCombosList
+        VolumeTweakService.customCombos = customCombosList.toList()
         renderCustomCombos()
 
         btnAddCustomCombo.setOnClickListener {
@@ -358,6 +359,7 @@ class MainActivity : AppCompatActivity() {
         switchProximity.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("proximity_pocket_guard", isChecked).apply()
             VolumeTweakService.proximitySensorEnabled = isChecked
+            VolumeTweakService.instance?.setProximityGuardEnabled(isChecked)
             LogBuffer.log("Proximity Guard: ${if (isChecked) "ENABLED" else "DISABLED"}")
         }
 
@@ -1336,6 +1338,11 @@ class MainActivity : AppCompatActivity() {
                 btn.strokeWidth = (1 * resources.displayMetrics.density).toInt()
             }
         }
+
+        // 4. Refresh accent-colored status bar if initialized
+        if (::tvCloudLogStatus.isInitialized) {
+            refreshCloudLogStatusBar()
+        }
     }
 
     private fun showRollbackDialog() {
@@ -1402,22 +1409,33 @@ class MainActivity : AppCompatActivity() {
 
         fun updateRangeSelection(hours: Int?) {
             selectedHours = hours
-            val activeColor = Color.parseColor("#D71921")
+            val activeTheme = ThemeManager.getCurrentTheme(this)
+            val activeColor = activeTheme.getPrimaryColor()
             val inactiveColor = Color.parseColor("#1E1E1E")
+            val activeTextColor = if (activeTheme == AppTheme.NOTHING_MONOCHROME) Color.BLACK else Color.WHITE
+            val inactiveTextColor = Color.parseColor("#CCCCCC")
 
             btn1h.setBackgroundColor(if (hours == 1) activeColor else inactiveColor)
             btn5h.setBackgroundColor(if (hours == 5) activeColor else inactiveColor)
             btn24h.setBackgroundColor(if (hours == 24) activeColor else inactiveColor)
             btnAll.setBackgroundColor(if (hours == null) activeColor else inactiveColor)
+            btn1h.setTextColor(if (hours == 1) activeTextColor else inactiveTextColor)
+            btn5h.setTextColor(if (hours == 5) activeTextColor else inactiveTextColor)
+            btn24h.setTextColor(if (hours == 24) activeTextColor else inactiveTextColor)
+            btnAll.setTextColor(if (hours == null) activeTextColor else inactiveTextColor)
 
-            val count = LogBuffer.getLogsForTimeRange(hours).size
             val timeLabel = when (hours) {
                 1 -> "past 1 hour"
                 5 -> "past 5 hours"
                 24 -> "past 24 hours"
                 else -> "all-day history"
             }
-            tvSummary.text = "Found $count recorded events in $timeLabel."
+            tvSummary.text = "Scanning events in $timeLabel..."
+            LogBuffer.getLogCountAsync(hours) { count ->
+                if (!isFinishing && !isDestroyed && selectedHours == hours) {
+                    tvSummary.text = "Found $count recorded events in $timeLabel."
+                }
+            }
         }
 
         updateRangeSelection(24)
@@ -1557,7 +1575,8 @@ class MainActivity : AppCompatActivity() {
                 else -> "${timeDiffSec / 86400}d ago"
             }
             tvCloudLogStatus.text = "Cloud Log: $url ($timeStr)"
-            tvCloudLogStatus.setTextColor(Color.parseColor("#00E5FF"))
+            tvCloudLogStatus.setTextColor(ThemeManager.getCurrentTheme(this).getPrimaryColor())
+            tvCloudLogAction.setTextColor(ThemeManager.getCurrentTheme(this).getPrimaryColor())
             tvCloudLogAction.visibility = View.VISIBLE
         } else {
             tvCloudLogStatus.text = "Cloud Sync: Ready (Tap cloud icon to upload & copy link)"
@@ -1593,12 +1612,16 @@ class MainActivity : AppCompatActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         LogBuffer.trimMemory()
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            System.gc()
-        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopPerformanceMonitoring()
+        VolumeTweakService.testPadListener = null
     }
 
     private fun startPerformanceMonitoring() {
+        stopPerformanceMonitoring()
         monitorRunnable = object : Runnable {
             override fun run() {
                 val stats = PerformanceMonitor.getMemoryStats()

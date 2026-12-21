@@ -24,18 +24,21 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
     private lateinit var audioManager: AudioManager
     private lateinit var powerManager: PowerManager
+    private var telecomManager: android.telecom.TelecomManager? = null
+    private var telephonyManager: android.telephony.TelephonyManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private var sensorManager: SensorManager? = null
     private var proximitySensor: Sensor? = null
     private var isProximityCovered = false
+    private var isProximityListenerRegistered = false
 
     private lateinit var audioPromptHelper: AudioPromptHelper
 
     // Camera Hardware & Shutter Interception Guard
     private var cameraManager: CameraManager? = null
-    private var isCameraHardwareInUse = false
+    private val activeCameraIds = mutableSetOf<String>()
     private var currentForegroundPackage: String? = null
     private var cameraCallback: CameraManager.AvailabilityCallback? = null
 
@@ -49,6 +52,7 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     private var volUpPassedDownToSystem = false
     private var volDownPassedDownToSystem = false
     private var chordFirstKeyDownCode = 0
+    private var chordFirstKeyInitialVol = -1
     private var lastHardwareKeyEventTime: Long = 0
     private var lastRepeatVolumeStepTime: Long = 0
 
@@ -79,6 +83,9 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     private var detectedPlayingPackage: String? = null
 
     companion object {
+        @Volatile
+        var instance: VolumeTweakService? = null
+
         var isServiceSuspended: Boolean = false
         var alwaysActiveEnabled: Boolean = true
         var nativeVolumePassthrough: Boolean = true
@@ -138,8 +145,12 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
+        LogBuffer.init(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        telecomManager = getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+        telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VolumeTweak:WakeLock")
         wakeLock?.setReferenceCounted(false)
         GlyphController.init(this)
@@ -160,13 +171,16 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
                 val cb = object : CameraManager.AvailabilityCallback() {
                     override fun onCameraUnavailable(cameraId: String) {
                         super.onCameraUnavailable(cameraId)
-                        isCameraHardwareInUse = true
-                        LogBuffer.log("[CAMERA] Active (ID $cameraId) - Camera shutter passthrough active")
+                        // Ignore our own flashlight/torch toggling the camera hardware
+                        if (!GlyphController.isTorchOn) {
+                            activeCameraIds.add(cameraId)
+                            LogBuffer.log("[CAMERA] Active (ID $cameraId) - Camera shutter passthrough active")
+                        }
                     }
 
                     override fun onCameraAvailable(cameraId: String) {
                         super.onCameraAvailable(cameraId)
-                        isCameraHardwareInUse = false
+                        activeCameraIds.remove(cameraId)
                     }
                 }
                 cameraCallback = cb
@@ -178,24 +192,43 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     }
 
     private fun isCameraActive(): Boolean {
-        if (isCameraHardwareInUse) return true
+        if (activeCameraIds.isNotEmpty() && !GlyphController.isTorchOn) return true
         val pkg = currentForegroundPackage?.lowercase() ?: ""
-        return pkg.contains("camera") ||
-                pkg.contains("cam") ||
-                pkg == "com.nothing.camera" ||
+        return pkg == "com.nothing.camera" ||
                 pkg == "com.google.android.googlecamera" ||
-                pkg == "net.sourceforge.opencamera"
+                pkg == "net.sourceforge.opencamera" ||
+                pkg.contains("camera") ||
+                pkg.contains(".cam.") ||
+                pkg.endsWith(".cam")
     }
 
     private fun initProximitySensor() {
         try {
             sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
             proximitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-            if (proximitySensor != null && proximitySensorEnabled) {
-                sensorManager?.registerListener(this, proximitySensor, SensorManager.SENSOR_DELAY_NORMAL)
-            }
+            setProximityGuardEnabled(proximitySensorEnabled)
         } catch (e: Exception) {
             LogBuffer.log("Proximity init note: ${e.message}")
+        }
+    }
+
+    fun setProximityGuardEnabled(enabled: Boolean) {
+        proximitySensorEnabled = enabled
+        val sm = sensorManager ?: return
+        val sensor = proximitySensor ?: return
+        try {
+            if (enabled && !isProximityListenerRegistered) {
+                sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+                isProximityListenerRegistered = true
+                LogBuffer.log("[SENSOR] Proximity guard listener registered")
+            } else if (!enabled && isProximityListenerRegistered) {
+                sm.unregisterListener(this, sensor)
+                isProximityListenerRegistered = false
+                isProximityCovered = false
+                LogBuffer.log("[SENSOR] Proximity guard listener unregistered")
+            }
+        } catch (e: Exception) {
+            LogBuffer.log("[SENSOR] Proximity toggle note: ${e.message}")
         }
     }
 
@@ -263,11 +296,13 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         try {
             val info = serviceInfo ?: AccessibilityServiceInfo()
+            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
             serviceInfo = info
-            LogBuffer.log("Service connected: Key filter active")
+            LogBuffer.log("Service connected: Key filter active (low-overhead mode)")
         } catch (e: Exception) {
             LogBuffer.log("Service connect notice: ${e.message}")
         }
@@ -310,25 +345,26 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
     private fun isCallOrRingingActive(): Boolean {
         val mode = audioManager.mode
         val isModeCall = mode == AudioManager.MODE_IN_CALL ||
-               mode == AudioManager.MODE_IN_COMMUNICATION ||
-               mode == AudioManager.MODE_RINGTONE ||
-               mode == AudioManager.MODE_CALL_SCREENING
+                mode == AudioManager.MODE_IN_COMMUNICATION ||
+                mode == AudioManager.MODE_RINGTONE ||
+                mode == AudioManager.MODE_CALL_SCREENING
+        if (isModeCall) return true
 
-        val telecomManager = getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
         val isInTelecomCall = try {
             telecomManager?.isInCall == true
         } catch (e: Exception) {
             false
         }
+        if (isInTelecomCall) return true
 
-        val telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
         val isTelephonyInCall = try {
+            @Suppress("DEPRECATION")
             telephonyManager?.callState != android.telephony.TelephonyManager.CALL_STATE_IDLE
         } catch (e: Exception) {
             false
         }
 
-        return isModeCall || isInTelecomCall || isTelephonyInCall
+        return isTelephonyInCall
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -359,19 +395,8 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             return super.onKeyEvent(event)
         }
 
-        // Active Phone Call / VoIP / Ringing: Directly adjust call volume stream so call volume works 100% reliably
+        // Active Phone Call / VoIP / Ringing: Pass directly to Android so call volume adjusts natively (1 step, zero double-step)
         if (isCallOrRingingActive()) {
-            val direction = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-            val targetStream = if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION || audioManager.mode == AudioManager.MODE_IN_CALL) {
-                AudioManager.STREAM_VOICE_CALL
-            } else if (audioManager.mode == AudioManager.MODE_RINGTONE) {
-                AudioManager.STREAM_RING
-            } else {
-                AudioManager.USE_DEFAULT_STREAM_TYPE
-            }
-            if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                audioManager.adjustStreamVolume(targetStream, direction, AudioManager.FLAG_SHOW_UI)
-            }
             return super.onKeyEvent(event)
         }
 
@@ -430,8 +455,10 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             return false
         }
 
-        // Keep CPU awake for screen-off pocket execution
-        wakeLock?.acquire(1000)
+        // Keep CPU awake only on initial screen-off pocket press
+        if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !powerManager.isInteractive) {
+            wakeLock?.acquire(1000)
+        }
 
         if (action == KeyEvent.ACTION_DOWN) {
             // Guard: If dual press is already active, consume ALL repeat/subsequent ACTION_DOWN events
@@ -480,19 +507,28 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
                 isDualTokenEmitted = false
                 isHoldTriggered = false
 
-                // Compensate the 1-step volume change of whichever key was passed down to Android first
-                if (nativeVolumePassthrough) {
-                    val compDir = if (chordFirstKeyDownCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                        AudioManager.ADJUST_LOWER
-                    } else if (chordFirstKeyDownCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                        AudioManager.ADJUST_RAISE
-                    } else {
-                        0
-                    }
-                    if (compDir != 0) {
-                        audioManager.adjustSuggestedStreamVolume(compDir, AudioManager.USE_DEFAULT_STREAM_TYPE, 0)
-                    }
+                // Compensate the 1-step volume change ONLY if a key was actually passed down to Android
+                // and the stream volume actually changed (prevents dropping from 100% to 99% or bumping from 0%!)
+                if (nativeVolumePassthrough && (volUpPassedDownToSystem || volDownPassedDownToSystem)) {
+                    try {
+                        val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        if (chordFirstKeyInitialVol >= 0 && currentVol != chordFirstKeyInitialVol) {
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, chordFirstKeyInitialVol, 0)
+                        } else if (chordFirstKeyInitialVol < 0) {
+                            val compDir = if (chordFirstKeyDownCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                                AudioManager.ADJUST_LOWER
+                            } else if (chordFirstKeyDownCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                                AudioManager.ADJUST_RAISE
+                            } else {
+                                0
+                            }
+                            if (compDir != 0) {
+                                audioManager.adjustSuggestedStreamVolume(compDir, AudioManager.USE_DEFAULT_STREAM_TYPE, 0)
+                            }
+                        }
+                    } catch (ignored: Exception) {}
                 }
+                chordFirstKeyInitialVol = -1
 
                 armStuckKeyWatchdog()
 
@@ -514,6 +550,10 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
             // 2. Chained Key During Active Sequence Mode (Combos)
             if (isSequenceActive) {
+                // Do not reset hold timer on hardware auto-repeat events
+                if (event.repeatCount > 0) {
+                    return true
+                }
                 cancelActiveHoldTimer()
                 isHoldTriggered = false
 
@@ -536,6 +576,11 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             if (nativeVolumePassthrough) {
                 if (chordFirstKeyDownCode == 0) {
                     chordFirstKeyDownCode = keyCode
+                    chordFirstKeyInitialVol = try {
+                        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    } catch (e: Exception) {
+                        -1
+                    }
                 }
                 if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
                     volUpPassedDownToSystem = true
@@ -634,11 +679,14 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             cancelContinuousVolumeRamp()
             if (wasVolUp) {
                 volUpPassedDownToSystem = false
+                lastVolUpTime = 0L
             } else {
                 volDownPassedDownToSystem = false
+                lastVolDownTime = 0L
             }
             if (!isVolUpPressed && !isVolDownPressed) {
                 chordFirstKeyDownCode = 0
+                chordFirstKeyInitialVol = -1
                 disarmStuckKeyWatchdog()
             }
             if (nativeVolumePassthrough) {
@@ -1152,21 +1200,21 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
             return true
         }
 
-        // 1. Check MediaSession active playing package (accurate for Morphe, YT Music, Spotify)
-        val sessionPkg = MediaNotificationListener.getActivePlayingPackage(this)
-        if (sessionPkg != null && targetAppPackages.contains(sessionPkg)) {
-            return true
-        }
-
-        // 2. Check audio playback configuration detected package
+        // 1. Fast in-memory check: audio playback configuration detected package (0ms, no IPC)
         val detectedPkg = detectedPlayingPackage
         if (detectedPkg != null && targetAppPackages.contains(detectedPkg)) {
             return true
         }
 
-        // 3. Check foreground active window package
-        val windowPkg = rootInActiveWindow?.packageName?.toString()
-        if (windowPkg != null && targetAppPackages.contains(windowPkg)) {
+        // 2. Fast in-memory check: foreground package tracked via TYPE_WINDOW_STATE_CHANGED (0ms, no IPC)
+        val fgPkg = currentForegroundPackage
+        if (fgPkg != null && targetAppPackages.contains(fgPkg)) {
+            return true
+        }
+
+        // 3. Fallback IPC check: MediaSession active playing package (only when fast checks miss)
+        val sessionPkg = MediaNotificationListener.getActivePlayingPackage(this)
+        if (sessionPkg != null && targetAppPackages.contains(sessionPkg)) {
             return true
         }
 
@@ -1175,11 +1223,22 @@ class VolumeTweakService : AccessibilityService(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (instance === this) {
+            instance = null
+        }
         disarmStuckKeyWatchdog()
-        sensorManager?.unregisterListener(this)
+        cancelContinuousVolumeRamp()
+        cancelPendingSinglePress()
+        cancelPendingSequenceTap()
+        cancelActiveHoldTimer()
+        if (isProximityListenerRegistered) {
+            sensorManager?.unregisterListener(this)
+            isProximityListenerRegistered = false
+        }
         try {
             cameraCallback?.let { cameraManager?.unregisterAvailabilityCallback(it) }
         } catch (ignored: Exception) {}
+        activeCameraIds.clear()
         audioPromptHelper.shutdown()
         wakeLock?.let {
             if (it.isHeld) it.release()

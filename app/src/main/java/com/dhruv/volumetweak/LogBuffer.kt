@@ -18,16 +18,21 @@ object LogBuffer {
     private var listener: ((List<String>) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val diskExecutor = Executors.newSingleThreadExecutor()
-    private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-    private val displayFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US) }
+    private val displayFormat = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss", Locale.US) }
     private const val MAX_MEMORY_LOGS = 50
+    private const val MAX_DISK_LOG_LINES = 1500
+    private const val MAX_DISK_FILE_BYTES = 256 * 1024L
     private var logFile: File? = null
     private var isInitialized = false
+
+    private fun formatFull(ts: Long): String = timeFormat.get()!!.format(Date(ts))
+    private fun formatShort(ts: Long): String = displayFormat.get()!!.format(Date(ts))
 
     fun init(context: Context) {
         if (isInitialized) return
         try {
-            logFile = File(context.filesDir, "diagnostic_logs.txt")
+            logFile = File(context.applicationContext.filesDir, "diagnostic_logs.txt")
             loadLogsFromDisk()
             isInitialized = true
         } catch (e: Exception) {
@@ -56,9 +61,24 @@ object LogBuffer {
                     }
                 }
 
+                // Rotate disk file if it grew beyond cap or contains expired entries
+                if (lines.size > MAX_DISK_LOG_LINES || file.length() > MAX_DISK_FILE_BYTES || loaded.size < lines.size / 2) {
+                    val keep = loaded.takeLast(MAX_DISK_LOG_LINES)
+                    FileWriter(file, false).use { writer ->
+                        for (entry in keep) {
+                            writer.append("${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n")
+                        }
+                    }
+                }
+
                 synchronized(memoryLogs) {
+                    val existing = ArrayList(memoryLogs)
                     memoryLogs.clear()
-                    memoryLogs.addAll(loaded.takeLast(MAX_MEMORY_LOGS))
+                    val merged = (loaded.takeLast(MAX_MEMORY_LOGS) + existing)
+                        .distinctBy { "${it.timestampMs}|${it.message}" }
+                        .sortedBy { it.timestampMs }
+                        .takeLast(MAX_MEMORY_LOGS)
+                    memoryLogs.addAll(merged)
                 }
             } catch (e: Exception) {
                 // Ignore disk parse errors
@@ -70,8 +90,18 @@ object LogBuffer {
         val file = logFile ?: return
         diskExecutor.execute {
             try {
-                FileWriter(file, true).use { writer ->
-                    writer.append("${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n")
+                if (file.exists() && file.length() > MAX_DISK_FILE_BYTES) {
+                    val recent = file.readLines().takeLast(MAX_DISK_LOG_LINES / 2)
+                    FileWriter(file, false).use { writer ->
+                        for (line in recent) {
+                            writer.append(line).append('\n')
+                        }
+                        writer.append("${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n")
+                    }
+                } else {
+                    FileWriter(file, true).use { writer ->
+                        writer.append("${entry.timestampMs} | ${entry.formattedTime} | ${entry.message}\n")
+                    }
                 }
             } catch (e: Exception) {
                 // Ignore disk write errors
@@ -81,7 +111,7 @@ object LogBuffer {
 
     fun log(message: String) {
         val now = System.currentTimeMillis()
-        val timestampStr = timeFormat.format(Date(now))
+        val timestampStr = formatFull(now)
         val entry = LogEntry(now, timestampStr, message)
 
         var displayList: List<String>? = null
@@ -91,7 +121,7 @@ object LogBuffer {
                 memoryLogs.removeAt(0)
             }
             if (listener != null) {
-                displayList = memoryLogs.takeLast(25).map { "[${displayFormat.format(Date(it.timestampMs))}] ${it.message}" }
+                displayList = memoryLogs.takeLast(25).map { "[${formatShort(it.timestampMs)}] ${it.message}" }
             }
         }
 
@@ -172,11 +202,18 @@ object LogBuffer {
         synchronized(memoryLogs) {
             listener = l
             if (l != null) {
-                val displayList = memoryLogs.takeLast(25).map { "[${displayFormat.format(Date(it.timestampMs))}] ${it.message}" }
+                val displayList = memoryLogs.takeLast(25).map { "[${formatShort(it.timestampMs)}] ${it.message}" }
                 mainHandler.post {
                     l.invoke(displayList)
                 }
             }
+        }
+    }
+
+    fun getLogCountAsync(hoursAgo: Int?, onResult: (Int) -> Unit) {
+        diskExecutor.execute {
+            val count = getLogsForTimeRange(hoursAgo).size
+            mainHandler.post { onResult(count) }
         }
     }
 
@@ -187,7 +224,7 @@ object LogBuffer {
         sb.append("====================================================\n")
         sb.append("      VOLUME BUTTON TWEAK - DIAGNOSTIC REPORT       \n")
         sb.append("====================================================\n")
-        sb.append("Report Timestamp : ${timeFormat.format(Date())}\n")
+        sb.append("Report Timestamp : ${formatFull(System.currentTimeMillis())}\n")
         sb.append("Device Hardware  : ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})\n")
         sb.append("Android Version  : Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         sb.append("Build Display ID : ${Build.DISPLAY}\n")

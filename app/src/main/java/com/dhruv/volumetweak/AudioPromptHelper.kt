@@ -11,21 +11,22 @@ class AudioPromptHelper(private val context: Context) : TextToSpeech.OnInitListe
 
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
-
-    init {
-        try {
-            tts = TextToSpeech(context, this)
-        } catch (e: Exception) {
-            LogBuffer.log("[TTS] Init error: ${e.message}")
-        }
-    }
+    private var isInitializing = false
+    private var pendingSpeech: String? = null
 
     override fun onInit(status: Int) {
+        isInitializing = false
         if (status == TextToSpeech.SUCCESS) {
             tts?.language = Locale.getDefault()
             isTtsReady = true
             LogBuffer.log("[TTS] Audio prompts engine ready")
+            pendingSpeech?.let { text ->
+                pendingSpeech = null
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "VolumeTweakAudioPrompt")
+                LogBuffer.log("[TTS] Spoke: \"$text\"")
+            }
         } else {
+            pendingSpeech = null
             LogBuffer.log("[TTS] Init failed with code $status")
         }
     }
@@ -80,23 +81,25 @@ class AudioPromptHelper(private val context: Context) : TextToSpeech.OnInitListe
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "VolumeTweakAudioPrompt")
             LogBuffer.log("[TTS] Spoke: \"$text\"")
         } else {
-            LogBuffer.log("[TTS] Not ready, retrying init...")
-            try {
-                tts = TextToSpeech(context) { status ->
-                    if (status == TextToSpeech.SUCCESS) {
-                        tts?.language = Locale.getDefault()
-                        isTtsReady = true
-                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "VolumeTweakAudioPrompt")
-                    }
+            pendingSpeech = text
+            if (!isInitializing) {
+                isInitializing = true
+                LogBuffer.log("[TTS] Lazy-initializing engine...")
+                try {
+                    tts = TextToSpeech(context.applicationContext, this)
+                } catch (e: Exception) {
+                    isInitializing = false
+                    pendingSpeech = null
+                    LogBuffer.log("[TTS] Init error: ${e.message}")
                 }
-            } catch (e: Exception) {
-                LogBuffer.log("[TTS] Speak fallback error: ${e.message}")
             }
         }
     }
 
     fun shutdown() {
         try {
+            pendingSpeech = null
+            isInitializing = false
             tts?.stop()
             tts?.shutdown()
             tts = null
