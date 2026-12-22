@@ -31,25 +31,26 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
+import android.widget.ViewFlipper
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var rootScrollView: ScrollView
-    private lateinit var cardHeader: MaterialCardView
+    private lateinit var rootContainer: View
+    private lateinit var topAppBar: View
+    private lateinit var tabFlipper: ViewFlipper
+    private lateinit var bottomNav: BottomNavigationView
     private lateinit var cardMaster: MaterialCardView
-    private lateinit var cardThemes: MaterialCardView
-    private lateinit var cardGestures: MaterialCardView
-    private lateinit var cardConsole: MaterialCardView
-    private lateinit var tvThemeCardTitle: TextView
 
     private lateinit var tvStatus: TextView
     private lateinit var tvNotificationStatus: TextView
     private lateinit var tvAppVersion: TextView
-    private lateinit var btnCheckUpdates: View
-    private lateinit var tvUpdateStatus: TextView
+    private lateinit var btnCheckUpdates: MaterialButton
     private lateinit var btnEnableService: MaterialButton
     private lateinit var btnEnableNotificationService: MaterialButton
 
@@ -92,14 +93,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnRollbackVersion: View
     private lateinit var tvCurrentThemeName: TextView
+    private lateinit var btnThemeDynamic: MaterialButton
     private lateinit var btnThemeRed: MaterialButton
-    private lateinit var btnThemeCyan: MaterialButton
-    private lateinit var btnThemeMono: MaterialButton
+    private lateinit var btnThemeIndigo: MaterialButton
+    private lateinit var btnThemeSage: MaterialButton
     private lateinit var btnThemeAmber: MaterialButton
-    private lateinit var btnThemeGreen: MaterialButton
-    private lateinit var btnThemeViolet: MaterialButton
-    private lateinit var btnThemeCoral: MaterialButton
-    private lateinit var btnThemeFrost: MaterialButton
+    private lateinit var btnThemeMono: MaterialButton
 
     private lateinit var tvLogs: TextView
     private lateinit var scrollLogs: ScrollView
@@ -120,24 +119,58 @@ class MainActivity : AppCompatActivity() {
     data class AppItem(val label: String, val packageName: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeManager.applyToActivity(this)
         super.onCreate(savedInstanceState)
         LogBuffer.init(this)
         setContentView(R.layout.activity_main)
 
         // Bind Views
-        rootScrollView = findViewById(R.id.rootScrollView)
-        cardHeader = findViewById(R.id.cardHeader)
+        rootContainer = findViewById(R.id.rootContainer)
+        topAppBar = findViewById(R.id.topAppBar)
+        tabFlipper = findViewById(R.id.tabFlipper)
+        bottomNav = findViewById(R.id.bottomNav)
         cardMaster = findViewById(R.id.cardMaster)
-        cardThemes = findViewById(R.id.cardThemes)
-        cardGestures = findViewById(R.id.cardGestures)
-        cardConsole = findViewById(R.id.cardConsole)
-        tvThemeCardTitle = findViewById(R.id.tvThemeCardTitle)
+
+        // Respect system bar insets cleanly (edge-to-edge safe)
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            topAppBar.setPadding(
+                topAppBar.paddingLeft,
+                sysBars.top + (12 * resources.displayMetrics.density).toInt(),
+                topAppBar.paddingRight,
+                topAppBar.paddingBottom
+            )
+            bottomNav.setPadding(0, 0, 0, sysBars.bottom)
+            insets
+        }
+
+        // 4-Tab Material 3 Bottom Navigation
+        val savedTabIndex = savedInstanceState?.getInt("active_tab", 0) ?: 0
+        tabFlipper.displayedChild = savedTabIndex
+        bottomNav.selectedItemId = when (savedTabIndex) {
+            1 -> R.id.nav_gestures
+            2 -> R.id.nav_settings
+            3 -> R.id.nav_logs
+            else -> R.id.nav_home
+        }
+        bottomNav.setOnItemSelectedListener { item ->
+            val idx = when (item.itemId) {
+                R.id.nav_home -> 0
+                R.id.nav_gestures -> 1
+                R.id.nav_settings -> 2
+                R.id.nav_logs -> 3
+                else -> 0
+            }
+            if (tabFlipper.displayedChild != idx) {
+                tabFlipper.displayedChild = idx
+            }
+            true
+        }
 
         tvStatus = findViewById(R.id.tvStatus)
         tvNotificationStatus = findViewById(R.id.tvNotificationStatus)
         tvAppVersion = findViewById(R.id.tvAppVersion)
         btnCheckUpdates = findViewById(R.id.btnCheckUpdates)
-        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         btnEnableService = findViewById(R.id.btnEnableService)
         btnEnableNotificationService = findViewById(R.id.btnEnableNotificationService)
 
@@ -180,14 +213,12 @@ class MainActivity : AppCompatActivity() {
 
         btnRollbackVersion = findViewById(R.id.btnRollbackVersion)
         tvCurrentThemeName = findViewById(R.id.tvCurrentThemeName)
+        btnThemeDynamic = findViewById(R.id.btnThemeDynamic)
         btnThemeRed = findViewById(R.id.btnThemeRed)
-        btnThemeCyan = findViewById(R.id.btnThemeCyan)
-        btnThemeMono = findViewById(R.id.btnThemeMono)
+        btnThemeIndigo = findViewById(R.id.btnThemeIndigo)
+        btnThemeSage = findViewById(R.id.btnThemeSage)
         btnThemeAmber = findViewById(R.id.btnThemeAmber)
-        btnThemeGreen = findViewById(R.id.btnThemeGreen)
-        btnThemeViolet = findViewById(R.id.btnThemeViolet)
-        btnThemeCoral = findViewById(R.id.btnThemeCoral)
-        btnThemeFrost = findViewById(R.id.btnThemeFrost)
+        btnThemeMono = findViewById(R.id.btnThemeMono)
 
         tvLogs = findViewById(R.id.tvLogs)
         scrollLogs = findViewById(R.id.scrollLogs)
@@ -217,13 +248,13 @@ class MainActivity : AppCompatActivity() {
 
         // Check for Updates
         btnCheckUpdates.setOnClickListener {
-            tvUpdateStatus.text = "Checking..."
+            btnCheckUpdates.text = "..."
             UpdateChecker.checkForUpdate(currentVersionName) { result ->
                 if (result.hasUpdate) {
-                    tvUpdateStatus.text = "Update!"
+                    btnCheckUpdates.text = "New!"
                     showUpdateAvailableDialog(result)
                 } else {
-                    tvUpdateStatus.text = "Up to date"
+                    btnCheckUpdates.text = "Update"
                     val msg = if (result.errorMessage != null) {
                         "Checked: ${result.errorMessage}"
                     } else {
@@ -1286,201 +1317,56 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::tabFlipper.isInitialized) {
+            outState.putInt("active_tab", tabFlipper.displayedChild)
+        }
+    }
+
     private fun setupThemeControls() {
         val current = ThemeManager.getCurrentTheme(this)
         updateThemeUI(current)
 
+        btnThemeDynamic.setOnClickListener { applyTheme(AppTheme.DYNAMIC) }
         btnThemeRed.setOnClickListener { applyTheme(AppTheme.NOTHING_RED) }
-        btnThemeCyan.setOnClickListener { applyTheme(AppTheme.CYBER_CYAN) }
-        btnThemeMono.setOnClickListener { applyTheme(AppTheme.NOTHING_MONOCHROME) }
-        btnThemeAmber.setOnClickListener { applyTheme(AppTheme.AMBER_GLOW) }
-        btnThemeGreen.setOnClickListener { applyTheme(AppTheme.MATRIX_GREEN) }
-        btnThemeViolet.setOnClickListener { applyTheme(AppTheme.NEON_VIOLET) }
-        btnThemeCoral.setOnClickListener { applyTheme(AppTheme.SUNSET_CORAL) }
-        btnThemeFrost.setOnClickListener { applyTheme(AppTheme.NORDIC_FROST) }
+        btnThemeIndigo.setOnClickListener { applyTheme(AppTheme.INDIGO) }
+        btnThemeSage.setOnClickListener { applyTheme(AppTheme.SAGE) }
+        btnThemeAmber.setOnClickListener { applyTheme(AppTheme.AMBER) }
+        btnThemeMono.setOnClickListener { applyTheme(AppTheme.MONO) }
     }
 
     private fun applyTheme(theme: AppTheme) {
+        if (ThemeManager.getCurrentTheme(this) == theme) return
         ThemeManager.setTheme(this, theme)
-        updateThemeUI(theme)
         LogBuffer.log("Theme active: ${theme.displayName}")
-        Toast.makeText(this, "${theme.displayName} Applied", Toast.LENGTH_SHORT).show()
+        recreate()
     }
 
     private fun updateThemeUI(theme: AppTheme) {
-        val primary = theme.getPrimaryColor()
-        val onPrimary = theme.getOnPrimaryColor()
-        val rootBg = theme.getRootBgColor()
-        val cardBg = theme.getCardBgColor()
-        val surfaceAlt = theme.getSurfaceAltColor()
-        val strokeColor = theme.getStrokeColor()
-        val density = resources.displayMetrics.density
-
         tvCurrentThemeName.text = "${theme.displayName}  •  ${theme.subtitle}"
-        tvCurrentThemeName.setTextColor(primary)
 
-        // 1. Root & System Bars
-        rootScrollView.setBackgroundColor(rootBg)
-        window.statusBarColor = rootBg
-        window.navigationBarColor = rootBg
-
-        // 2. Console Surface & Text
-        scrollLogs.setBackgroundColor(theme.getConsoleBgColor())
-        tvLogs.setTextColor(theme.getConsoleTextColor())
-
-        // 3. Key Accent Buttons
-        btnEnableService.backgroundTintList = android.content.res.ColorStateList.valueOf(primary)
-        btnEnableService.setTextColor(onPrimary)
-        btnAddCustomCombo.backgroundTintList = android.content.res.ColorStateList.valueOf(surfaceAlt)
-        btnAddCustomCombo.strokeColor = android.content.res.ColorStateList.valueOf(primary)
-        btnAddCustomCombo.strokeWidth = (1 * density).toInt()
-        btnAddCustomCombo.setTextColor(primary)
-
-        // 4. Build cohesive switch ColorStateLists (eliminates ugly default Material3 purple)
-        val states = arrayOf(
-            intArrayOf(android.R.attr.state_checked),
-            intArrayOf(-android.R.attr.state_checked)
-        )
-        val switchThumbColors = android.content.res.ColorStateList(
-            states,
-            intArrayOf(onPrimary, Color.parseColor("#B0B0B0"))
-        )
-        val switchTrackColors = android.content.res.ColorStateList(
-            states,
-            intArrayOf(primary, surfaceAlt)
-        )
-        val switchTrackDecorColors = android.content.res.ColorStateList(
-            states,
-            intArrayOf(primary, strokeColor)
-        )
-
-        // 5. Recursively theme ALL cards, switches, rounded shapes, and dividers
-        val skipIds = setOf(
-            R.id.btnThemeRed, R.id.btnThemeCyan, R.id.btnThemeMono, R.id.btnThemeAmber,
-            R.id.btnThemeGreen, R.id.btnThemeViolet, R.id.btnThemeCoral, R.id.btnThemeFrost,
-            R.id.scrollLogs, R.id.tvLogs, R.id.btnEnableService, R.id.btnAddCustomCombo,
-            R.id.tvStatus, R.id.tvNotificationStatus, R.id.tvCurrentThemeName
-        )
-        applyThemeRecursive(
-            rootScrollView,
-            cardBg,
-            surfaceAlt,
-            strokeColor,
-            primary,
-            switchThumbColors,
-            switchTrackColors,
-            switchTrackDecorColors,
-            skipIds,
-            (1 * density).toInt().coerceAtLeast(1)
-        )
-
-        // 6. Explicitly ensure header/master/theme/gesture/console cards use crisp surface & stroke
-        val allCards = listOf(cardHeader, cardMaster, cardThemes, cardGestures, cardConsole)
-        val cardBgState = android.content.res.ColorStateList.valueOf(cardBg)
-        for (card in allCards) {
-            card.setCardBackgroundColor(cardBgState)
-            card.strokeColor = strokeColor
-        }
-
-        // 7. Theme Pill Buttons
         val themeButtons = listOf(
+            btnThemeDynamic to AppTheme.DYNAMIC,
             btnThemeRed to AppTheme.NOTHING_RED,
-            btnThemeCyan to AppTheme.CYBER_CYAN,
-            btnThemeMono to AppTheme.NOTHING_MONOCHROME,
-            btnThemeAmber to AppTheme.AMBER_GLOW,
-            btnThemeGreen to AppTheme.MATRIX_GREEN,
-            btnThemeViolet to AppTheme.NEON_VIOLET,
-            btnThemeCoral to AppTheme.SUNSET_CORAL,
-            btnThemeFrost to AppTheme.NORDIC_FROST
+            btnThemeIndigo to AppTheme.INDIGO,
+            btnThemeSage to AppTheme.SAGE,
+            btnThemeAmber to AppTheme.AMBER,
+            btnThemeMono to AppTheme.MONO
         )
 
+        val density = resources.displayMetrics.density
         for ((btn, t) in themeButtons) {
             if (t == theme) {
                 btn.backgroundTintList = android.content.res.ColorStateList.valueOf(t.getPrimaryColor())
-                btn.setTextColor(t.getOnPrimaryColor())
+                val isLight = androidx.core.graphics.ColorUtils.calculateLuminance(t.getPrimaryColor()) > 0.5
+                btn.setTextColor(if (isLight) Color.parseColor("#111111") else Color.WHITE)
                 btn.strokeWidth = 0
             } else {
-                btn.backgroundTintList = android.content.res.ColorStateList.valueOf(surfaceAlt)
-                btn.setTextColor(Color.parseColor("#C8C8C8"))
+                btn.backgroundTintList = android.content.res.ColorStateList.valueOf(t.getSurfaceColor())
+                btn.setTextColor(Color.parseColor("#DCDCE0"))
                 btn.strokeColor = android.content.res.ColorStateList.valueOf(t.getPrimaryColor())
                 btn.strokeWidth = (1 * density).toInt()
-            }
-        }
-
-        // 8. Refresh accent-colored status bars if initialized
-        if (::tvCloudLogStatus.isInitialized) {
-            refreshCloudLogStatusBar()
-        }
-        if (::layoutCloudStatusBar.isInitialized) {
-            layoutCloudStatusBar.setBackgroundColor(surfaceAlt)
-        }
-        if (::tvMasterStatusTitle.isInitialized && ::switchMasterKill.isInitialized) {
-            updateMasterStatusUI(switchMasterKill.isChecked)
-        }
-    }
-
-    private fun applyThemeRecursive(
-        view: View,
-        cardBg: Int,
-        surfaceAlt: Int,
-        strokeColor: Int,
-        primaryColor: Int,
-        switchThumbColors: android.content.res.ColorStateList,
-        switchTrackColors: android.content.res.ColorStateList,
-        switchTrackDecorColors: android.content.res.ColorStateList,
-        skipIds: Set<Int>,
-        strokePx: Int
-    ) {
-        if (!skipIds.contains(view.id)) {
-            when (view) {
-                is MaterialCardView -> {
-                    view.setCardBackgroundColor(android.content.res.ColorStateList.valueOf(cardBg))
-                    view.strokeColor = strokeColor
-                }
-                is MaterialSwitch -> {
-                    view.thumbTintList = switchThumbColors
-                    view.trackTintList = switchTrackColors
-                    view.trackDecorationTintList = switchTrackDecorColors
-                }
-                is ImageView -> {
-                    // Tint subtle action icons softly while leaving brand logo untouched
-                    if (view.id == R.id.imgActionIcon1 || view.id == R.id.imgActionIcon2 ||
-                        view.id == R.id.imgActionIcon3 || view.id == R.id.imgActionIcon4
-                    ) {
-                        view.imageTintList = android.content.res.ColorStateList.valueOf(primaryColor)
-                    }
-                }
-                else -> {
-                    val bg = view.background
-                    if (bg is android.graphics.drawable.GradientDrawable) {
-                        val mutated = bg.mutate() as android.graphics.drawable.GradientDrawable
-                        mutated.setColor(surfaceAlt)
-                        mutated.setStroke(strokePx, strokeColor)
-                        view.background = mutated
-                    } else if (view.id == R.id.layoutPermissionBanner ||
-                        view.id == R.id.layoutNotificationBanner ||
-                        view.id == R.id.layoutWhitelistSelector
-                    ) {
-                        view.setBackgroundColor(surfaceAlt)
-                    }
-                }
-            }
-        }
-
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                applyThemeRecursive(
-                    view.getChildAt(i),
-                    cardBg,
-                    surfaceAlt,
-                    strokeColor,
-                    primaryColor,
-                    switchThumbColors,
-                    switchTrackColors,
-                    switchTrackDecorColors,
-                    skipIds,
-                    strokePx
-                )
             }
         }
     }
@@ -1552,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
             val activeTheme = ThemeManager.getCurrentTheme(this)
             val activeColor = activeTheme.getPrimaryColor()
             val inactiveColor = Color.parseColor("#1E1E1E")
-            val activeTextColor = if (activeTheme == AppTheme.NOTHING_MONOCHROME) Color.BLACK else Color.WHITE
+            val activeTextColor = if (androidx.core.graphics.ColorUtils.calculateLuminance(activeColor) > 0.5) Color.parseColor("#111111") else Color.WHITE
             val inactiveTextColor = Color.parseColor("#CCCCCC")
 
             btn1h.setBackgroundColor(if (hours == 1) activeColor else inactiveColor)

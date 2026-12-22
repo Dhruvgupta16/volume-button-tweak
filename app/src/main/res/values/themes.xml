@@ -1,22 +1,147 @@
 <resources>
-    <style name="Theme.VolumeButtonTweak" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="android:statusBarColor">@color/dark_bg</item>
-        <item name="android:navigationBarColor">@color/dark_bg</item>
-        <item name="android:windowBackground">@color/dark_bg</item>
+    <!-- Base Material 3 Dark Theme (Nothing Red Default) -->
+    <style name="Theme.VolumeButtonTweak" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#D71921</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#3A1215</item>
+        <item name="colorOnPrimaryContainer">#FFDAD6</item>
+
+        <item name="colorSecondary">#E57373</item>
+        <item name="colorOnSecondary">#2D0B0D</item>
+        <item name="colorSecondaryContainer">#261718</item>
+        <item name="colorOnSecondaryContainer">#F2D4D6</item>
+
+        <item name="android:colorBackground">#0A0A0B</item>
+        <item name="colorSurface">#0A0A0B</item>
+        <item name="colorSurfaceContainerLowest">#060607</item>
+        <item name="colorSurfaceContainerLow">#111113</item>
+        <item name="colorSurfaceContainer">#161619</item>
+        <item name="colorSurfaceContainerHigh">#1E1E22</item>
+        <item name="colorSurfaceContainerHighest">#26262B</item>
+        <item name="colorOnSurface">#F2F2F4</item>
+        <item name="colorSurfaceVariant">#1B1B1F</item>
+        <item name="colorOnSurfaceVariant">#A3A3AD</item>
+        <item name="colorOutline">#3A3A42</item>
+        <item name="colorOutlineVariant">#232328</item>
+
+        <item name="android:statusBarColor">#0A0A0B</item>
+        <item name="android:navigationBarColor">#111113</item>
+        <item name="android:windowBackground">#0A0A0B</item>
     </style>
 
+    <!-- 1. Indigo Slate -->
+    <style name="Theme.VolumeButtonTweak.Indigo" parent="Theme.VolumeButtonTweak">
+        <item name="colorPrimary">#8AB4F8</item>
+        <item name="colorOnPrimary">#0B1F3F</item>
+        <item name="colorPrimaryContainer">#162B4D</item>
+        <item name="colorOnPrimaryContainer">#D2E3FC</item>
+
+        <item name="colorSecondary">#9FB8E8</item>
+        <item name="colorSecondaryContainer">#182233</item>
+        <item name="colorOnSecondaryContainer">#D7E2F5</item>
+
+        <item name="android:colorBackground">#0B0E14</item>
+        <item name="colorSurface">#0B0E14</item>
+        <item name="colorSurfaceContainerLowest">#070A0F</item>
+        <item name="colorSurfaceContainerLow">#11161F</item>
+        <item name="colorSurfaceContainer">#171E2A</item>
+        <item name="colorSurfaceContainerHigh">#1F2838</item>
+        <item name="colorSurfaceContainerHighest">#283347</item>
+        <item name="colorSurfaceVariant">#1C2433</item>
+        <item name="colorOnSurfaceVariant">#9AA8BF</item>
+        <item name="colorOutlineVariant">#232E40</item>
+        <item name="android:statusBarColor">#0B0E14</item>
+        <item name="android:navigationBarColor">#11161F</item>
+        <item name="android:windowBackground">#0B0E14</item>
+    </style>
+
+    <!-- 2. Sage Forest -->
+    <style name="Theme.VolumeButtonTweak.Sage" parent="Theme.VolumeButtonTweak">
+        <item name="colorPrimary">#81C995</item>
+        <item name="colorOnPrimary">#0C2B18</item>
+        <item name="colorPrimaryContainer">#153822</item>
+        <item name="colorOnPrimaryContainer">#CEEAD6</item>
+
+        <item name="colorSecondary">#A0CFAD</item>
+        <item name="colorSecondaryContainer">#18261D</item>
+        <item name="colorOnSecondaryContainer">#D4E8DA</item>
+
+        <item name="android:colorBackground">#0A0E0B</item>
+        <item name="colorSurface">#0A0E0B</item>
+        <item name="colorSurfaceContainerLowest">#060907</item>
+        <item name="colorSurfaceContainerLow">#101612</item>
+        <item name="colorSurfaceContainer">#151E18</item>
+        <item name="colorSurfaceContainerHigh">#1D2821</item>
+        <item name="colorSurfaceContainerHighest">#25332A</item>
+        <item name="colorSurfaceVariant">#1B261E</item>
+        <item name="colorOnSurfaceVariant">#98AD9E</item>
+        <item name="colorOutlineVariant">#223026</item>
+        <item name="android:statusBarColor">#0A0E0B</item>
+        <item name="android:navigationBarColor">#101612</item>
+        <item name="android:windowBackground">#0A0E0B</item>
+    </style>
+
+    <!-- 3. Warm Amber -->
+    <style name="Theme.VolumeButtonTweak.Amber" parent="Theme.VolumeButtonTweak">
+        <item name="colorPrimary">#FBB03B</item>
+        <item name="colorOnPrimary">#2E1B00</item>
+        <item name="colorPrimaryContainer">#3F2908</item>
+        <item name="colorOnPrimaryContainer">#FFE0B2</item>
+
+        <item name="colorSecondary">#E8BE7D</item>
+        <item name="colorSecondaryContainer">#261E14</item>
+        <item name="colorOnSecondaryContainer">#F0E0CA</item>
+
+        <item name="android:colorBackground">#0E0C09</item>
+        <item name="colorSurface">#0E0C09</item>
+        <item name="colorSurfaceContainerLowest">#090705</item>
+        <item name="colorSurfaceContainerLow">#15120E</item>
+        <item name="colorSurfaceContainer">#1C1813</item>
+        <item name="colorSurfaceContainerHigh">#252019</item>
+        <item name="colorSurfaceContainerHighest">#2F2920</item>
+        <item name="colorSurfaceVariant">#221D16</item>
+        <item name="colorOnSurfaceVariant">#B0A493</item>
+        <item name="colorOutlineVariant">#2E271E</item>
+        <item name="android:statusBarColor">#0E0C09</item>
+        <item name="android:navigationBarColor">#15120E</item>
+        <item name="android:windowBackground">#0E0C09</item>
+    </style>
+
+    <!-- 4. Pure Mono -->
+    <style name="Theme.VolumeButtonTweak.Mono" parent="Theme.VolumeButtonTweak">
+        <item name="colorPrimary">#F2F2F2</item>
+        <item name="colorOnPrimary">#111111</item>
+        <item name="colorPrimaryContainer">#2B2B2B</item>
+        <item name="colorOnPrimaryContainer">#F5F5F5</item>
+
+        <item name="colorSecondary">#C8C8C8</item>
+        <item name="colorSecondaryContainer">#212121</item>
+        <item name="colorOnSecondaryContainer">#E4E4E4</item>
+
+        <item name="android:colorBackground">#080808</item>
+        <item name="colorSurface">#080808</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#111111</item>
+        <item name="colorSurfaceContainer">#181818</item>
+        <item name="colorSurfaceContainerHigh">#212121</item>
+        <item name="colorSurfaceContainerHighest">#2B2B2B</item>
+        <item name="colorSurfaceVariant">#1E1E1E</item>
+        <item name="colorOnSurfaceVariant">#9E9E9E</item>
+        <item name="colorOutlineVariant">#292929</item>
+        <item name="android:statusBarColor">#080808</item>
+        <item name="android:navigationBarColor">#111111</item>
+        <item name="android:windowBackground">#080808</item>
+    </style>
+
+    <!-- Reusable Preset Chip Style -->
     <style name="Widget.VolumeTweak.PresetChip" parent="Widget.Material3.Button.TonalButton">
-        <item name="android:textColor">#FFFFFF</item>
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:singleLine">true</item>
         <item name="android:maxLines">1</item>
         <item name="android:ellipsize">none</item>
         <item name="android:minWidth">56dp</item>
-        <item name="android:minHeight">36dp</item>
-        <item name="backgroundTint">#222222</item>
-        <item name="cornerRadius">10dp</item>
-        <item name="strokeColor">#333333</item>
-        <item name="strokeWidth">1dp</item>
+        <item name="android:minHeight">40dp</item>
+        <item name="cornerRadius">12dp</item>
     </style>
 </resources>
